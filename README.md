@@ -27,6 +27,13 @@ MeloAudio MIDI Commander 是一台可用腳操作的 MIDI 控制器：十顆腳�
 
 這個 DFU 已於 2026-08-14 刷入實機，並確認電池模式顯示 `2.61V / 100%`。DFU 只包含從 `0x08003000` 開始的應用程式，不覆蓋原廠 bootloader。上一版 `v3.0.0-stable` 仍保留在 releases 目錄作為回復點。
 
+## 開發版與版號規則
+
+- 版號格式 `MAJOR.MINOR.PATCH`：重大更新加第一碼、新增小功能加第二碼、只修 bug 加第三碼。進位時右邊的碼歸零。
+- 每次調整版號都同步更新開機畫面及 DFU 檔名，刷機後可從面板辨識實際啟動的韌體。
+- 前一個候選版：[`v3.0.2`](artifacts/candidates/v3.0.2/uli-midi-mod-v3.0.2-test.dfu)，包含 USB、充電開機判定及踏板 LED 修正；原穩定版仍為 `v3.0.1-stable`。
+- `v3.1.0` 測試候選版：[韌體 DFU](artifacts/candidates/v3.1.0/uli-midi-mod-v3.1.0-test.dfu)／[Mac Editor（Apple Silicon）](artifacts/candidates/v3.1.0/MIDICommanderULIEditor-v3.1.0-macos-arm64.zip)。開機顯示 `uLi MIDI Mod v3.1.0`；Editor 需搭配這版韌體。長按可停用或設為 500 ms、1 秒、2 秒；新增的電腦編輯走正常 USB MIDI，不用 DFU。[韌體驗證與未測情境](docs/editor-v3.1.0-firmware-validation.md)。
+
 ## 操作
 
 - 正常開機：CUS1

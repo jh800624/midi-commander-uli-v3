@@ -13,6 +13,7 @@
 #include "stm32f1xx_hal_conf.h"
 #include "usbd_ctlreq.h"
 #include "stm32f1xx_hal.h"
+#include "editor_protocol.h"
 
 static uint8_t  USBD_MIDI_Init (USBD_HandleTypeDef *pdev, uint8_t cfgidx);
 static uint8_t  USBD_MIDI_DeInit (USBD_HandleTypeDef *pdev, uint8_t cfgidx);
@@ -97,10 +98,9 @@ __ALIGN_BEGIN uint8_t USBD_MIDI_CfgDesc[USB_MIDI_CONFIG_DESC_SIZ] __ALIGN_END =
 
 static uint8_t USBD_MIDI_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx){
   pInstance = pdev;
-  USB_Tx_State = 0U;
-  midi_tx_queue_head = 0U;
-  midi_tx_queue_tail = 0U;
-  midi_tx_queue_count = 0U;
+  /* The USB core uses non-NULL pClassData to deinit on a bus reset. */
+  pdev->pClassData = midi_tx_queue;
+  USBD_MIDI_NotifyLinkDown();
   USBD_LL_OpenEP(pdev,MIDI_IN_EP,USBD_EP_TYPE_BULK,MIDI_DATA_IN_PACKET_SIZE);
   USBD_LL_OpenEP(pdev,MIDI_OUT_EP,USBD_EP_TYPE_BULK,MIDI_DATA_OUT_PACKET_SIZE);
 
@@ -112,13 +112,15 @@ static uint8_t USBD_MIDI_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx){
 }
 
 static uint8_t USBD_MIDI_DeInit (USBD_HandleTypeDef *pdev, uint8_t cfgidx){
+  if (pdev->pClassData == NULL) return USBD_OK;
+  editor_usb_reset();
   pInstance = NULL;
-  USB_Tx_State = 0U;
-  midi_tx_queue_head = 0U;
-  midi_tx_queue_tail = 0U;
-  midi_tx_queue_count = 0U;
+  pdev->pClassData = NULL;
+  USBD_MIDI_NotifyLinkDown();
   USBD_LL_CloseEP(pdev,MIDI_IN_EP);
   USBD_LL_CloseEP(pdev,MIDI_OUT_EP);
+  pdev->ep_in[MIDI_IN_EP & 0xFU].is_used = 0U;
+  pdev->ep_out[MIDI_OUT_EP & 0xFU].is_used = 0U;
   return 0;
 }
 
@@ -168,13 +170,15 @@ uint8_t USBD_MIDI_SendPacket(uint8_t *buffer, uint8_t len){
 	/* MIDI must keep working on the DIN output when USB is unplugged.  The old
 	 * code dereferenced a NULL pInstance before enumeration and spun forever if
 	 * an IN transfer stopped completing during suspend/disconnect. */
-	if (pInstance == NULL || pInstance->dev_state != USBD_STATE_CONFIGURED)
-		return USBD_FAIL;
 	if (buffer == NULL || len == 0U || len > MIDI_TX_QUEUE_BYTES)
 		return USBD_FAIL;
 
   const uint32_t primask = __get_PRIMASK();
   __disable_irq();
+  if (pInstance == NULL || pInstance->dev_state != USBD_STATE_CONFIGURED) {
+    if (primask == 0U) __enable_irq();
+    return USBD_FAIL;
+  }
   if (midi_tx_queue_count >= MIDI_TX_QUEUE_DEPTH) {
     if (primask == 0U) __enable_irq();
 		return USBD_BUSY;
@@ -223,9 +227,7 @@ void USBD_MIDI_EndMaintenance(void){
 }
 
 void USBD_MIDI_NotifyLinkDown(void){
-	/* An IN transfer that was active when VBUS/traffic disappeared will never
-	 * receive DataIn completion. Clear only the software busy latch; subsequent
-	 * sends remain rejected by dev_state until USB is configured again. */
+	/* Reset/deinit drops the old session. Suspend alone does not. */
 	USB_Tx_State = 0U;
 	midi_tx_queue_head = 0U;
 	midi_tx_queue_tail = 0U;

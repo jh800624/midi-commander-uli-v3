@@ -51,3 +51,7 @@ artifacts/dfu/platformio-20*.dfu
 
 
 flash_error.log
+/editor/.build/
+/editor/.swiftpm/
+/editor/dist/
+/artifacts/candidates/**/*.log

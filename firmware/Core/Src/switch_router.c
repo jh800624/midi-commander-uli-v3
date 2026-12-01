@@ -12,8 +12,10 @@
 #include "display.h"
 #include "usbd_hid_custom.h"
 #include "tempo_clock.h"
+#include "v31_gesture.h"
 
 void update_leds_on_bank_change(void);
+static void v31_cancel_gestures(uint8_t suppress_held);
 
 /*
  * Creating some constant arrays for the switches that can be scanned and handled
@@ -22,11 +24,11 @@ void update_leds_on_bank_change(void);
 typedef struct {
 	GPIO_TypeDef *sw_gpio_port;
 	uint16_t sw_gpio_pin;
-	volatile uint16_t *pSwChangeState;
+
 	GPIO_TypeDef *led_gpio_port;
 	uint16_t led_gpio_pin;
 	uint8_t switch_toggle_state; // Each bit will be a flag for pages 0-7
-	uint8_t led_cmd_toggle;
+
 } sw_t;
 
 typedef struct {
@@ -34,24 +36,26 @@ typedef struct {
 	uint8_t *pRomCmd;
 } delayed_cmd_t;
 
-#define SW_PORTA_MASK (SW_1_Pin | SW_2_Pin | SW_E_Pin | SW_D_Pin | SW_C_Pin)
-#define SW_PORTB_MASK (SW_A_Pin | SW_3_Pin | SW_4_Pin | SW_5_Pin)
-#define SW_PORTC_MASK (SW_B_Pin)
-
-uint16_t port_A_previous_state = SW_PORTA_MASK; // All pins will be high un-pressed
-volatile uint16_t port_A_switches_changed = 0;
-uint16_t port_B_previous_state = SW_PORTB_MASK; // All pins will be high un-pressed
-volatile uint16_t port_B_switches_changed = 0;
-uint16_t port_C_previous_state = SW_PORTC_MASK; // All pins will be high un-pressed
-volatile uint16_t port_C_switches_changed = 0;
-
-volatile uint8_t debounce_counter = 0;
+#define SWITCH_DEBOUNCE_SAMPLES 8U
+#define SWITCH_QUEUE_SIZE 32U
+typedef struct {
+	uint32_t tick;
+	uint8_t key, down;
+} switch_edge_t;
+static switch_edge_t switch_queue[SWITCH_QUEUE_SIZE];
+static volatile uint8_t switch_head, switch_tail, switch_overflow;
+static volatile uint8_t switch_stable[V3_SWITCHES_PER_PROFILE];
+static uint8_t switch_samples[V3_SWITCHES_PER_PROFILE];
 // Flag to indicate if USB is suspended. If so, we shouldn't update LEDs or read switches in the main loop
 // because the main loop might keep running even if USB is suspended (if low_power_enable is 0)
 static volatile uint8_t is_app_suspended = 0;
 static uint8_t settings_mode = 0;
 static uint8_t settings_row = 0;
-static uint16_t active_press_mask = 0U;
+/* MIDI CC state belongs to the configured action, not to the physical LED. */
+static uint8_t v31_midi_toggle[V3_PROFILE_COUNT][V3_SWITCHES_PER_PROFILE][2];
+static v31_gesture_t v31_gestures[V3_SWITCHES_PER_PROFILE];
+static uint32_t v31_seen_settings_revision;
+
 
 extern uint8_t f_sys_config_complete;
 
@@ -61,16 +65,16 @@ uint8_t switch_current_page = 0;
 sw_t a_sw_obj[] = {
 		/* V3 layout: 1 2 3 4 5 / 6 7 8 9 0.
 		 * Factory labels: 1 2 3 4/CHG / A B C D/SET. */
-		{ .sw_gpio_port = SW_1_GPIO_Port, .sw_gpio_pin = SW_1_Pin, .pSwChangeState = &port_A_switches_changed, .led_gpio_port = LED_1_GPIO_Port, .led_gpio_pin = LED_1_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_2_GPIO_Port, .sw_gpio_pin = SW_2_Pin, .pSwChangeState = &port_A_switches_changed, .led_gpio_port = LED_2_GPIO_Port, .led_gpio_pin = LED_2_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_3_GPIO_Port, .sw_gpio_pin = SW_3_Pin, .pSwChangeState = &port_B_switches_changed, .led_gpio_port = LED_3_GPIO_Port, .led_gpio_pin = LED_3_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_4_GPIO_Port, .sw_gpio_pin = SW_4_Pin, .pSwChangeState = &port_B_switches_changed, .led_gpio_port = LED_4_GPIO_Port, .led_gpio_pin = LED_4_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_5_GPIO_Port, .sw_gpio_pin = SW_5_Pin, .pSwChangeState = &port_B_switches_changed, .led_gpio_port = LED_5_GPIO_Port, .led_gpio_pin = LED_5_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_A_GPIO_Port, .sw_gpio_pin = SW_A_Pin, .pSwChangeState = &port_B_switches_changed, .led_gpio_port = LED_A_GPIO_Port, .led_gpio_pin = LED_A_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_B_GPIO_Port, .sw_gpio_pin = SW_B_Pin, .pSwChangeState = &port_C_switches_changed, .led_gpio_port = LED_B_GPIO_Port, .led_gpio_pin = LED_B_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_C_GPIO_Port, .sw_gpio_pin = SW_C_Pin, .pSwChangeState = &port_A_switches_changed, .led_gpio_port = LED_C_GPIO_Port, .led_gpio_pin = LED_C_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_D_GPIO_Port, .sw_gpio_pin = SW_D_Pin, .pSwChangeState = &port_A_switches_changed, .led_gpio_port = LED_D_GPIO_Port, .led_gpio_pin = LED_D_Pin, .switch_toggle_state = 0},
-		{ .sw_gpio_port = SW_E_GPIO_Port, .sw_gpio_pin = SW_E_Pin, .pSwChangeState = &port_A_switches_changed, .led_gpio_port = LED_E_GPIO_Port, .led_gpio_pin = LED_E_Pin, .switch_toggle_state = 0}
+		{ SW_1_GPIO_Port, SW_1_Pin, LED_1_GPIO_Port, LED_1_Pin, 0 },
+		{ SW_2_GPIO_Port, SW_2_Pin, LED_2_GPIO_Port, LED_2_Pin, 0 },
+		{ SW_3_GPIO_Port, SW_3_Pin, LED_3_GPIO_Port, LED_3_Pin, 0 },
+		{ SW_4_GPIO_Port, SW_4_Pin, LED_4_GPIO_Port, LED_4_Pin, 0 },
+		{ SW_5_GPIO_Port, SW_5_Pin, LED_5_GPIO_Port, LED_5_Pin, 0 },
+		{ SW_A_GPIO_Port, SW_A_Pin, LED_A_GPIO_Port, LED_A_Pin, 0 },
+		{ SW_B_GPIO_Port, SW_B_Pin, LED_B_GPIO_Port, LED_B_Pin, 0 },
+		{ SW_C_GPIO_Port, SW_C_Pin, LED_C_GPIO_Port, LED_C_Pin, 0 },
+		{ SW_D_GPIO_Port, SW_D_Pin, LED_D_GPIO_Port, LED_D_Pin, 0 },
+		{ SW_E_GPIO_Port, SW_E_Pin, LED_E_GPIO_Port, LED_E_Pin, 0 }
 };
 
 #define MAX_DELAYED_CMDS (32)
@@ -85,36 +89,37 @@ delayed_cmd_t delayed_cmds[MAX_DELAYED_CMDS];
  * Switch changes are then handled in the main loop.
  */
 void sw_scan(void){
-
-	if(!f_sys_config_complete){
-		return;
+	if (!f_sys_config_complete) return;
+	const uint32_t now = HAL_GetTick();
+	for (uint8_t i = 0U; i < V3_SWITCHES_PER_PROFILE; ++i) {
+		const uint8_t down = !(a_sw_obj[i].sw_gpio_port->IDR & a_sw_obj[i].sw_gpio_pin);
+		if (down == switch_stable[i]) { switch_samples[i] = 0U; continue; }
+		if (++switch_samples[i] < SWITCH_DEBOUNCE_SAMPLES) continue;
+		switch_samples[i] = 0U;
+		switch_stable[i] = down;
+		const uint8_t next = (switch_head + 1U) % SWITCH_QUEUE_SIZE;
+		if (next == switch_tail) { switch_overflow = 1U; continue; }
+		switch_queue[switch_head] = (switch_edge_t){ now, i, down };
+		switch_head = next;
 	}
+}
 
-	if(debounce_counter){
-		debounce_counter--;
-		return;
+static uint8_t pop_switch_edge(switch_edge_t *event)
+{
+	const uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	uint8_t result = 0U;
+	if (switch_overflow) {
+		switch_tail = switch_head;
+		switch_overflow = 0U;
+		result = 2U;
+	} else if (switch_tail != switch_head) {
+		*event = switch_queue[switch_tail];
+		switch_tail = (switch_tail + 1U) % SWITCH_QUEUE_SIZE;
+		result = 1U;
 	}
-
-	/* PORTA input pins */
-	uint16_t current_port_A = GPIOA->IDR & SW_PORTA_MASK;
-	port_A_switches_changed |= current_port_A  ^ port_A_previous_state;
-	port_A_previous_state = current_port_A;
-
-	/* PORTB input pins */
-	uint16_t current_port_B = GPIOB->IDR & SW_PORTB_MASK;
-	port_B_switches_changed |= current_port_B  ^ port_B_previous_state;
-	port_B_previous_state = current_port_B;
-
-	/* PORTC input pins */
-	uint16_t current_port_C = GPIOC->IDR & SW_PORTC_MASK;
-	port_C_switches_changed |= current_port_C  ^ port_C_previous_state;
-	port_C_previous_state = current_port_C;
-
-	if(port_A_switches_changed | port_B_switches_changed | port_C_switches_changed){
-		debounce_counter = 10; // 10ms debounce delay
-		return;
-	}
-
+	if (!primask) __enable_irq();
+	return result;
 }
 
 static inline uint8_t get_sw_toggle_state(sw_t *sw){
@@ -170,35 +175,7 @@ static void update_keyboard_state(uint8_t mod_byte, uint8_t key_code, uint8_t is
     HID_SendReport_FS(report, 8);
 }
 
-uint8_t get_button_led_mode(uint8_t sw){ (void)sw; return 0; }
-
-// Helper to determine LED state based on Mode and Press state
-// pressed: 1 if button is held down (physically)
-// mode: 0=Normal, 1=Reverse, 2=AlwaysOn
-uint8_t calculate_led_state(uint8_t pressed, uint8_t mode){
-	uint32_t tick = HAL_GetTick();
-	uint8_t blink_on = ((tick % 200) < 100) ? 1 : 0; // 50% duty, 200ms period
-	
-	if(mode == 2){ // AlwaysOn (Blink on press)
-		if(pressed) return blink_on; // Blink when pressed
-		else return 1; // Always ON when released
-	} else if (mode == 1){ // Reverse (Inverted)
-		return !pressed;
-	} else { // Normal
-		return pressed;
-	}
-}
-
 void sw_led_init(void){
-	// In v3 only a CC TAG=ON setting toggles a footswitch LED/state.
-	for(int page=0; page<V3_PROFILE_COUNT; page++){
-		for(int sw=0; sw<V3_SWITCHES_PER_PROFILE; sw++){
-			const v3_key_setting_t *key = &v3_settings_profile(page)->key[sw];
-			if (key->mode == V3_KEY_CC && key->toggle) a_sw_obj[sw].led_cmd_toggle |= (1 << page);
-			else a_sw_obj[sw].led_cmd_toggle &= ~(1 << page);
-		}
-	}
-
 	// Init all delayed cmds to off
 	for(int i=0; i<MAX_DELAYED_CMDS; i++){
 		delayed_cmds[i].systick_timout = UINT32_MAX;
@@ -401,61 +378,75 @@ void set_led(uint8_t sw_no, uint8_t state){
 }
 
 void update_leds_on_bank_change(void){
-	for(int i=0; i<V3_SWITCHES_PER_PROFILE; i++){
-		if(a_sw_obj[i].led_cmd_toggle & (1<<switch_current_page)){
-			uint8_t mode = get_button_led_mode(i);
-			uint8_t active = get_sw_toggle_state(&a_sw_obj[i]);
-			uint8_t state = calculate_led_state(active, mode);
-			set_led(i, state ? SET : RESET);
-		} else {
-			// Update based on mode (assuming released state)
-			uint8_t mode = get_button_led_mode(i);
-			// For update, we assume Not Pressed. 
-			// If AlwaysOn -> ON. If Reverse -> ON. Normal -> OFF.
-			uint8_t state = calculate_led_state(0, mode);
-			set_led(i, state ? SET : RESET);
-		}
-	}
+	for(int i=0; i<V3_SWITCHES_PER_PROFILE; i++)
+		set_led(i, get_sw_toggle_state(&a_sw_obj[i]));
 }
 
 void switch_router_sync_inputs(void)
 {
 	/* Boot-selection switches may still be held when scanning is enabled.  Use
 	 * the current levels as the baseline so boot gestures do not emit MIDI. */
-	port_A_previous_state = GPIOA->IDR & SW_PORTA_MASK;
-	port_B_previous_state = GPIOB->IDR & SW_PORTB_MASK;
-	port_C_previous_state = GPIOC->IDR & SW_PORTC_MASK;
-	port_A_switches_changed = 0U;
-	port_B_switches_changed = 0U;
-	port_C_switches_changed = 0U;
-	active_press_mask = 0U;
-	debounce_counter = 0U;
+	const uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	switch_head = switch_tail = switch_overflow = 0U;
+	for (uint8_t i = 0U; i < V3_SWITCHES_PER_PROFILE; ++i) {
+		switch_stable[i] = !(a_sw_obj[i].sw_gpio_port->IDR & a_sw_obj[i].sw_gpio_pin);
+		switch_samples[i] = 0U;
+	}
+	v31_cancel_gestures(1U);
+	v31_seen_settings_revision = v31_settings_revision();
+	if (!primask) __enable_irq();
 }
 
-static void handle_v3_key_down(uint8_t sw, uint8_t toggle_state)
+static uint32_t v31_hold_time_ms(uint8_t hold_time)
+{
+	return hold_time == 0U ? 500U : hold_time == 1U ? 1000U : 2000U;
+}
+
+static void v31_cancel_gestures(uint8_t suppress_held)
+{
+	for (uint8_t sw = 0U; sw < V3_SWITCHES_PER_PROFILE; sw++) {
+		uint8_t held = suppress_held &&
+			(HAL_GPIO_ReadPin(a_sw_obj[sw].sw_gpio_port, a_sw_obj[sw].sw_gpio_pin) == GPIO_PIN_RESET);
+		v31_gesture_reset(&v31_gestures[sw], held);
+	}
+}
+
+static void handle_v31_action(uint8_t sw, uint8_t action)
 {
 	const v3_key_setting_t *key = &v3_settings_profile(switch_current_page)->key[sw];
-	int8_t status = 0;
-	uint8_t display_number = key->number;
+	uint8_t mode = action == 0U ? key->mode :
+		(key->hold_mode == V31_HOLD_CC ? V3_KEY_CC : V3_KEY_PC);
+	uint8_t number = action == 0U ? key->number : key->hold_number;
+	uint8_t toggle = action == 0U ? key->toggle : key->hold_toggle;
+	uint8_t channel = action == 0U ? key->channel : key->hold_channel;
+	uint8_t *toggle_state = &v31_midi_toggle[switch_current_page][sw][action];
 	uint8_t display_value = 0U;
-	if (key->mode == V3_KEY_CC) {
-		display_value = key->toggle ? (toggle_state ? 127U : 0U) : 127U;
-		status = midiCmd_send_cc(0, key->number, display_value);
-	} else if (key->mode == V3_KEY_PC) {
-		status = midiCmd_send_pc(0, key->number);
-	} else if (key->mode == V3_KEY_MIDI_CLOCK) {
+	int8_t status = 0;
+
+	if (mode == V3_KEY_CC) {
+		display_value = toggle ? (*toggle_state ? 0U : 127U) : 127U;
+		status = midiCmd_send_cc(channel, number, display_value);
+		if (status != ERROR_BUFFERS_FULL && toggle) *toggle_state ^= 1U;
+	} else if (mode == V3_KEY_PC) {
+		status = midiCmd_send_pc(channel, number);
+	} else if (action == 0U && mode == V3_KEY_MIDI_CLOCK) {
 		tempoClock_tap();
-		display_number = (uint8_t)tempoClock_bpm();
+		number = (uint8_t)tempoClock_bpm();
 		display_value = tempoClock_is_running();
 	}
-	display_performance_key(sw == V3_SW_0 ? 0U : sw + 1U, key->mode,
-	                        display_number, display_value,
-	                        switch_current_page,
-	                        key->toggle,
-	                        key->toggle && toggle_state);
-	/* A transiently full DIN queue may drop this event, but must never turn a
-	 * busy MIDI burst into a device-wide fatal error. */
-	(void)status;
+
+	display_performance_key(sw == V3_SW_0 ? 0U : sw + 1U, mode, number,
+			display_value, switch_current_page, toggle,
+			toggle && *toggle_state);
+	/* A full queue drops this event and deliberately leaves its CC toggle state
+	 * unchanged, so the next successful message is not inverted. */
+}
+
+static void handle_v31_gesture_action(uint8_t sw, v31_gesture_action_t action)
+{
+	if (action == V31_GESTURE_ACTION_A) handle_v31_action(sw, 0U);
+	else if (action == V31_GESTURE_ACTION_B) handle_v31_action(sw, 1U);
 }
 
 static void handle_settings_press(uint8_t sw)
@@ -471,6 +462,7 @@ static void handle_settings_press(uint8_t sw)
 
 void switch_router_set_settings_mode(uint8_t enabled)
 {
+	if (settings_mode != enabled) switch_router_sync_inputs();
 	settings_mode = enabled;
 	settings_row = 0;
 	if (enabled) display_show_settings(switch_current_page, settings_row);
@@ -483,74 +475,48 @@ uint8_t switch_router_is_settings_mode(void)
 
 void handle_switches(void){
 	if(is_app_suspended) return;
+	uint32_t revision = v31_settings_revision();
+	if (revision != v31_seen_settings_revision) switch_router_sync_inputs();
 
-	// The Command switches
-	for(int i=0; i<V3_SWITCHES_PER_PROFILE; i++){
-		if(*a_sw_obj[i].pSwChangeState & a_sw_obj[i].sw_gpio_pin){
-				*a_sw_obj[i].pSwChangeState &= ~a_sw_obj[i].sw_gpio_pin;
-
-				if(!HAL_GPIO_ReadPin(a_sw_obj[i].sw_gpio_port, a_sw_obj[i].sw_gpio_pin)){
-					if (settings_mode) { handle_settings_press(i); continue; }
-					// Switch Down
-					active_press_mask |= (uint16_t)(1U << i);
-					toggle_sw_state(&a_sw_obj[i]);
-
-					// Either toggle the LED, or set it if not toggling
-					if(a_sw_obj[i].led_cmd_toggle & (1<<switch_current_page)){
-						uint8_t mode = get_button_led_mode(i);
-						uint8_t active = get_sw_toggle_state(&a_sw_obj[i]);
-						uint8_t state = calculate_led_state(active, mode);
-						set_led(i, state ? SET : RESET);
-					} else {
-						// Momentary Logic
-						uint8_t mode = get_button_led_mode(i);
-						uint8_t state = calculate_led_state(1, mode); // Pressed = 1
-						set_led(i, state ? SET : RESET);
-					}
-
-					handle_v3_key_down(i, get_sw_toggle_state(&a_sw_obj[i]));
-				}else {
-					// Switch up
-					uint8_t had_press = (active_press_mask & (uint16_t)(1U << i)) != 0U;
-					active_press_mask &= (uint16_t)~(1U << i);
-					// Clear the LED if it's not toggling.
-					if(!(a_sw_obj[i].led_cmd_toggle & (1<<switch_current_page))){
-						// Momentary Logic
-						uint8_t mode = get_button_led_mode(i);
-						uint8_t state = calculate_led_state(0, mode); // Pressed = 0
-						set_led(i, state ? SET : RESET);
-					}
-
-					/* TAG OFF is a one-shot CC: press sends 127 and release sends
-					 * no MIDI. TAG ON already alternates 127/0 on successive presses. */
-					(void)had_press;
-
-				}
+	switch_edge_t edge = {0};
+	for (uint8_t n = 0U; n < SWITCH_QUEUE_SIZE; ++n) {
+		const uint8_t result = pop_switch_edge(&edge);
+		if (!result) break;
+		if (result == 2U) {
+			switch_router_sync_inputs();
+			break;
+		}
+		const uint8_t i = edge.key;
+		if (!edge.down) {
+			if (!settings_mode) {
+				const v3_key_setting_t *key = &v3_settings_profile(switch_current_page)->key[i];
+				handle_v31_gesture_action(i, v31_gesture_release(&v31_gestures[i],
+						edge.tick, revision, v31_hold_time_ms(key->hold_time)));
 			}
+			continue;
+		}
+		if (settings_mode) { handle_settings_press(i); continue; }
 
+		/* This LED is local feedback for a physical press.  It is intentionally
+		 * independent from A/B MIDI toggle state and expression activity. */
+		toggle_sw_state(&a_sw_obj[i]);
+		set_led(i, get_sw_toggle_state(&a_sw_obj[i]));
+		const v3_key_setting_t *key = &v3_settings_profile(switch_current_page)->key[i];
+		handle_v31_gesture_action(i, v31_gesture_press(&v31_gestures[i],
+				edge.tick, revision, key->hold_mode != 0U));
 	}
-
-	handle_delayed_cmds();
-	
-	// Continuous Blink Update Loop for AlwaysOn Buttons
-	for(int i=0; i<V3_SWITCHES_PER_PROFILE; i++){
-		uint8_t mode = get_button_led_mode(i);
-		if(mode == 2){ // AlwaysOn (Blink)
-			uint8_t is_active = 0;
-			if(a_sw_obj[i].led_cmd_toggle & (1<<switch_current_page)){
-				// Toggle Mode: Active if toggle state is ON
-				is_active = get_sw_toggle_state(&a_sw_obj[i]);
-			} else {
-				// Momentary Mode: Active if physically pressed
-				if(!HAL_GPIO_ReadPin(a_sw_obj[i].sw_gpio_port, a_sw_obj[i].sw_gpio_pin)){
-					is_active = 1;
-				}
-			}
-			uint8_t state = calculate_led_state(is_active, mode);
-			set_led(i, state ? SET : RESET);
+	if (!settings_mode) {
+		for (uint8_t i = 0U; i < V3_SWITCHES_PER_PROFILE; i++) {
+			/* Read time before the debounced state: a release already queued by
+			 * SysTick owns its timestamp and must take precedence over polling. */
+			const uint32_t now = HAL_GetTick();
+			if (!switch_stable[i]) continue;
+			const v3_key_setting_t *key = &v3_settings_profile(switch_current_page)->key[i];
+			handle_v31_gesture_action(i, v31_gesture_poll(&v31_gestures[i],
+					now, revision, v31_hold_time_ms(key->hold_time)));
 		}
 	}
-	
+	handle_delayed_cmds();
 }
 
 

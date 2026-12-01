@@ -148,7 +148,7 @@ class FirmwareSafetyTests(unittest.TestCase):
         self.assertIn("GPIO_MODE_OUTPUT_OD", main)
         self.assertIn(
             "HAL_GPIO_WritePin(GPIOC, GPIO_PIN_10, GPIO_PIN_SET);", main)
-        self.assertIn("!HAL_GPIO_ReadPin(SW_5_GPIO_Port, SW_5_Pin)", main)
+        self.assertIn("HAL_GPIO_ReadPin(SW_5_GPIO_Port, SW_5_Pin) != GPIO_PIN_RESET", main)
         pulse = diagnostic.split("charger_on();", 1)[1]
         pulse = pulse.split("charger_on();", 1)[0]
         self.assertIn("safe_delay(CHARGE_DETECT_PULSE_MS);", pulse)
@@ -213,8 +213,8 @@ class FirmwareSafetyTests(unittest.TestCase):
         self.assertIn("performance_flash_active || performance_tag_active", display)
         self.assertIn("performance_tag_active = tag_on ? 1U : 0U", display)
         self.assertIn("performance_flash_active = (is_tag && !tag_on) ? 0U : 1U", display)
-        self.assertIn("key->toggle,", router)
-        self.assertIn("key->toggle && toggle_state", router)
+        self.assertIn("key->toggle : key->hold_toggle", router)
+        self.assertIn("toggle && *toggle_state", router)
         self.assertIn("ssd1306_Line(0, 20, 127, 20, White)", display)
         self.assertIn("uint8_t y = 22U + line * 8U", display)
         self.assertNotIn('"%u.%02uV"', display)
@@ -245,8 +245,12 @@ class FirmwareSafetyTests(unittest.TestCase):
         display = (PROJECT / "firmware" / "Core" / "Src" / "display.c").read_text()
         splash = display.split("void display_init", 1)[1]
         splash = splash.split("void display_setProfileName", 1)[0]
-        self.assertIn('FIRMWARE_VERSION\t"uLi MIDI Mod v3"', header)
-        self.assertIn("ssd1306_SetCursor(11, 27)", splash)
+        version = "uLi MIDI Mod v3.1.0"
+        self.assertIn(f'FIRMWARE_VERSION\t"{version}"', header)
+        self.assertIn("Font_6x8.FontWidth", splash)
+        self.assertIn("(SSD1306_WIDTH - version_width) / 2U", splash)
+        self.assertIn("ssd1306_WriteString(FIRMWARE_VERSION, Font_6x8, White);", splash)
+        self.assertLess(len(version) * 6, 128)
         self.assertEqual(splash.count("ssd1306_UpdateScreen();"), 1)
         self.assertNotIn('ssd1306_WriteString("#"', splash)
         self.assertNotIn('ssd1306_WriteString("ULI V3"', splash)
@@ -254,8 +258,10 @@ class FirmwareSafetyTests(unittest.TestCase):
     def test_settings_use_factory_eeprom_free_area_without_midi_silence(self):
         settings = (PROJECT / "firmware" / "Core" / "Src" /
                     "flash_midi_settings.c").read_text()
-        self.assertIn("V3_EEPROM_SLOT0          (0x0080U)", settings)
-        self.assertIn("V3_EEPROM_SLOT1          (0x0100U)", settings)
+        self.assertIn("V3_V1_EEPROM_SLOT0       (0x0080U)", settings)
+        self.assertIn("V3_V1_EEPROM_SLOT1       (0x0100U)", settings)
+        self.assertIn("V31_EEPROM_SLOT0         (0x0180U)", settings)
+        self.assertIn("V31_EEPROM_SLOT1         (0x0280U)", settings)
         self.assertIn("v3 must not overwrite factory EEPROM settings", settings)
         self.assertIn("persistence_enabled = 0U", settings)
         self.assertIn("ssd1306_IsUpdateBusy", settings)
@@ -268,7 +274,7 @@ class FirmwareSafetyTests(unittest.TestCase):
                         write_page.index("HAL_Delay(V3_EEPROM_WRITE_CYCLE_MS)"))
         self.assertLess(write_page.index("HAL_Delay(V3_EEPROM_WRITE_CYCLE_MS)"),
                         write_page.index("eeprom_ready(offset)"))
-        self.assertIn("memcmp(&verify, &settings", settings)
+        self.assertIn("memcmp(&verify, &write_record", settings)
         self.assertNotIn("HAL_FLASH_", settings)
         self.assertNotIn("midiCmd_transport_idle_for", settings)
         self.assertNotIn("FLASHSIZE_BASE", settings)
@@ -302,11 +308,11 @@ class FirmwareSafetyTests(unittest.TestCase):
         suspend = suspend.split("void HAL_PCD_ResumeCallback", 1)[0]
         disconnect = usb.split("void HAL_PCD_DisconnectCallback", 1)[1]
         disconnect = disconnect.split("USBD_StatusTypeDef USBD_LL_Init", 1)[0]
+        self.assertIn("USBD_LL_Suspend", suspend)
+        self.assertIn("USBD_LL_DevDisconnected", disconnect)
         for callback in (suspend, disconnect):
-            self.assertIn("USBD_MIDI_NotifyLinkDown", callback)
-            self.assertIn("setIsSuspended(0)", callback)
-            self.assertNotIn("setIsSuspended(1)", callback)
-        self.assertNotIn("ssd1306_SetDisplayOn(0)", suspend)
+            self.assertNotIn("setIsSuspended(", callback)
+            self.assertNotIn("ssd1306_SetDisplayOn(", callback)
 
     def test_settings_mode_reaches_prompt_two_profile_save_window(self):
         header = (PROJECT / "firmware" / "Core" / "Inc" /
@@ -341,7 +347,7 @@ class FirmwareSafetyTests(unittest.TestCase):
     def test_tag_off_is_one_shot_cc_127_without_release_zero(self):
         router = (PROJECT / "firmware" / "Core" / "Src" /
                   "switch_router.c").read_text()
-        self.assertIn("key->toggle ? (toggle_state ? 127U : 0U) : 127U", router)
+        self.assertIn("toggle ? (*toggle_state ? 0U : 127U) : 127U", router)
         self.assertNotIn("handle_v3_key_up", router)
 
     def test_settings_screen_reports_save_result(self):

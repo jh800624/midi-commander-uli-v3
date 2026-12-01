@@ -56,14 +56,14 @@ static void set_pin_pulldown(uint32_t channel) {
     if (channel == ADC_CHANNEL_7) {
         // PA7: Input with Pull-up/down (1000 -> 0x8)
         // MODE=00 (Input), CNF=10 (PushPull/PullUp-Down)
+        HAL_GPIO_WritePin(EXP1_GPIO_Port, EXP1_Pin, GPIO_PIN_RESET);
         GPIOA->CRL &= ~(0xF << 28); // Clear
         GPIOA->CRL |=  (0x8 << 28); // Set CNF=10
-        GPIOA->ODR &= ~GPIO_PIN_7;  // ODR=0 -> Pull Down
     } else if (channel == ADC_CHANNEL_8) {
         // PB0
+        HAL_GPIO_WritePin(EXP2_GPIO_Port, EXP2_Pin, GPIO_PIN_RESET);
         GPIOB->CRL &= ~(0xF << 0);
         GPIOB->CRL |=  (0x8 << 0);
-        GPIOB->ODR &= ~GPIO_PIN_0;  // ODR=0 -> Pull Down
     }
 }
 

@@ -12,6 +12,10 @@
 #define V3_SETTINGS_I2C_RETRY_MS   (100U)
 #define V3_SETTINGS_RETRY_DELAY_MS (1500U)
 #define V3_SETTINGS_LONG_RETRY_DELAY_MS (30000U)
+#define V31_HOLD_DISABLED        (0U)
+#define V31_HOLD_CC              (1U)
+#define V31_HOLD_PC              (2U)
+#define V31_SETTINGS_BYTES       (184U)
 
 typedef enum {
   V3_KEY_CC = 0,
@@ -23,6 +27,12 @@ typedef struct {
   uint8_t mode;
   uint8_t number;
   uint8_t toggle;
+  uint8_t channel;
+  uint8_t hold_mode;
+  uint8_t hold_number;
+  uint8_t hold_toggle;
+  uint8_t hold_channel;
+  uint8_t hold_time;
 } v3_key_setting_t;
 
 typedef struct {
@@ -49,6 +59,10 @@ uint8_t v3_settings_save_error(void);
 const v3_profile_settings_t *v3_settings_profile(uint8_t profile);
 void v3_settings_change(uint8_t profile, uint8_t row, int8_t delta);
 void v3_settings_mark_dirty(void);
+/* Wire image is two profiles, each exp_cc[2] followed by ten 9-byte keys. */
+void v31_settings_export(uint8_t *out);
+uint8_t v31_settings_replace(const uint8_t *data);
+uint32_t v31_settings_revision(void);
 
 /* Factory SysEx flash programming is intentionally unsupported by v3. */
 void flash_settings_erase(void);

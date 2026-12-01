@@ -8,6 +8,7 @@
 #include "midi_defines.h"
 #include "flash_midi_settings.h"
 #include "midi_cmds.h"
+#include "editor_protocol.h"
 #include <string.h>
 
 extern I2C_HandleTypeDef hi2c1;
@@ -127,6 +128,12 @@ void process_sysex_message(void){
 		return;
 	}
 
+	if (editor_protocol_matches(sysex_rx_buffer, sysex_rx_counter)) {
+		editor_usb_capture(sysex_rx_buffer, sysex_rx_counter);
+		abort_sysex_message();
+		return;
+	}
+
 	MIDI_sysex_head_TypeDef *pSysexHead = (MIDI_sysex_head_TypeDef*)sysex_rx_buffer;
 
 	if(pSysexHead->manuf_id != MIDI_MANUF_ID){
@@ -166,7 +173,8 @@ uint16_t MIDI_DataRx(uint8_t *msg, uint16_t length)
 			if(usb_msg_cin != CIN_SYSEX_STARTS_OR_CONTINUES &&
 					usb_msg_cin != CIN_SYSEX_ENDS_WITH_FOLLOWING_SINGLE_BYTE &&
 					usb_msg_cin != CIN_SYSEX_ENDS_WITH_FOLLOWING_TWO_BYTES &&
-					usb_msg_cin != CIN_SYSEX_ENDS_WITH_FOLLOWING_THREE_BYTES){
+					usb_msg_cin != CIN_SYSEX_ENDS_WITH_FOLLOWING_THREE_BYTES &&
+					!(usb_msg_cin == CIN_SINGLE_BYTE && msg[processed_data_cnt + 1U] >= 0xf8U)){
 				abort_sysex_message();
 			}
 		}

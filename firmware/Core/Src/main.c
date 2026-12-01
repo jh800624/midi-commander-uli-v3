@@ -38,6 +38,7 @@
 #include "safety.h"
 #include "battery.h"
 #include "charge_diagnostic.h"
+#include "editor_protocol.h"
 
 /* USER CODE END Includes */
 
@@ -95,6 +96,19 @@ static inline void RelocateVectorTable(void)
   __DSB();
   __ISB();
 }
+
+static uint8_t boot_charge_requested(void)
+{
+  /* PB10 is active-low. Let its pull-up settle, then require a continuous
+   * 30 ms hold before selecting the dedicated charger application. */
+  HAL_Delay(20U);
+  for (uint8_t sample = 0U; sample <= 30U; ++sample) {
+    if (HAL_GPIO_ReadPin(SW_5_GPIO_Port, SW_5_Pin) != GPIO_PIN_RESET)
+      return 0U;
+    if (sample < 30U) HAL_Delay(1U);
+  }
+  return 1U;
+}
 /* USER CODE END 0 */
 
 /**
@@ -129,20 +143,12 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  const uint8_t boot_charge_mode = boot_charge_requested();
   MX_DMA_Init();
   MX_USART2_UART_Init();
   MX_I2C1_Init();
   MX_ADC1_Init();
-  MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
-
-  /* Factory /CHG is the top-right switch, now physical key 5 (PB10).  Capture
-   * it before the splash delay so the user need only hold it during power-on. */
-  const uint8_t boot_charge_mode =
-      !HAL_GPIO_ReadPin(SW_5_GPIO_Port, SW_5_Pin);
-
-  // Reset the USB interface in case it's still plugged in.
-  HAL_GPIO_WritePin(USB_ID_GPIO_Port, USB_ID_Pin, GPIO_PIN_RESET);
 
   /* V3 settings use two CRC-protected slots in the unused part of the same
    * external EEPROM as the factory firmware.  Internal program Flash is never
@@ -193,12 +199,6 @@ int main(void)
   safety_watchdog_refresh();
   HAL_Delay(1000);
   safety_watchdog_refresh();
-  HAL_GPIO_WritePin(USB_ID_GPIO_Port, USB_ID_Pin, GPIO_PIN_SET);
-
-  HAL_Delay(200);
-  safety_watchdog_refresh();
-  switch_router_sync_inputs();
-  f_sys_config_complete = 1; // Don't scan switch changes until everything is init'd
   display_setProfileName(switch_current_page);
 
   if (boot_settings_mode) switch_router_set_settings_mode(1);
@@ -208,6 +208,12 @@ int main(void)
   expression_init();
   battery_init();
   tempoClock_init();
+
+  switch_router_sync_inputs();
+  f_sys_config_complete = 1;
+  /* Start and attach after local state is ready. Until HAL_PCD_Start the
+   * board's external D+ pull-up has been held off since GPIO init. */
+  MX_USB_DEVICE_Init();
 
   /* USER CODE END 2 */
 
@@ -225,6 +231,7 @@ int main(void)
 	    battery_task();
 	    display_task();
 	  }
+	  editor_usb_task();
 	  v3_settings_task();
 	  midiCmd_task();
 	  safety_watchdog_refresh();
@@ -387,14 +394,15 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOF_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOC, LED_C_Pin|LED_B_Pin|USB_ID_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOC, USB_ID_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOC, LED_C_Pin|LED_B_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, LED_D_Pin|LED_2_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, LED_D_Pin|LED_2_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOB, LED_E_Pin|LED_5_Pin|LED_4_Pin|LED_3_Pin
-                          |LED_1_Pin|LED_A_Pin, GPIO_PIN_RESET);
+                          |LED_1_Pin|LED_A_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pins : LED_C_Pin LED_B_Pin USB_ID_Pin */
   GPIO_InitStruct.Pin = LED_C_Pin|LED_B_Pin|USB_ID_Pin;

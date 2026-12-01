@@ -27,10 +27,7 @@
 #include "usbd_audio.h"
 
 /* USER CODE BEGIN Includes */
-#include "ssd1306.h"
-#include "switch_router.h"
-#include "usbd_midi.h"
-#include "usbd_hid_custom.h"
+#include "main.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -206,17 +203,11 @@ static void PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
 void HAL_PCD_SuspendCallback(PCD_HandleTypeDef *hpcd)
 #endif /* USE_HAL_PCD_REGISTER_CALLBACKS */
 {
-  /* Inform USB library that core enters in suspend Mode. */
-  USBD_LL_Suspend((USBD_HandleTypeDef*)hpcd->pData);
-  /* USER CODE BEGIN 2 */
-  /* On this battery-powered board, loss of USB traffic can mean either host
-   * sleep or a physically removed cable. There is no verified VBUS-sense input
-   * to distinguish them. USB therefore becomes unavailable, but the product
-   * must remain a live standalone DIN controller. */
-  USBD_MIDI_NotifyLinkDown();
-  USBD_HID_NotifyLinkDown();
-  setIsSuspended(0);
-  /* USER CODE END 2 */
+  /* Suspend pauses USB; it is not a reset or a confirmed unplug. Leave the
+   * pending endpoint transfer intact and never suspend the DIN controller. */
+  USBD_HandleTypeDef *pdev = (USBD_HandleTypeDef *)hpcd->pData;
+  if (pdev->dev_state != USBD_STATE_SUSPENDED)
+    USBD_LL_Suspend(pdev);
 }
 
 /**
@@ -231,12 +222,7 @@ static void PCD_ResumeCallback(PCD_HandleTypeDef *hpcd)
 void HAL_PCD_ResumeCallback(PCD_HandleTypeDef *hpcd)
 #endif /* USE_HAL_PCD_REGISTER_CALLBACKS */
 {
-  /* USER CODE BEGIN 3 */
-  /* USB has returned; the standalone application was never stopped. */
-  setIsSuspended(0);
-  ssd1306_SetDisplayOn(1);
-  update_leds_on_bank_change();
-  /* USER CODE END 3 */
+  /* No display/I2C or footswitch LED writes in the USB IRQ. */
   USBD_LL_Resume((USBD_HandleTypeDef*)hpcd->pData);
 }
 
@@ -281,7 +267,6 @@ static void PCD_ConnectCallback(PCD_HandleTypeDef *hpcd)
 void HAL_PCD_ConnectCallback(PCD_HandleTypeDef *hpcd)
 #endif /* USE_HAL_PCD_REGISTER_CALLBACKS */
 {
-  setIsSuspended(0);
   USBD_LL_DevConnected((USBD_HandleTypeDef*)hpcd->pData);
 }
 
@@ -296,11 +281,7 @@ static void PCD_DisconnectCallback(PCD_HandleTypeDef *hpcd)
 void HAL_PCD_DisconnectCallback(PCD_HandleTypeDef *hpcd)
 #endif /* USE_HAL_PCD_REGISTER_CALLBACKS */
 {
-  /* Some STM32F1 disconnect cases arrive only as Suspend, but handle an
-   * explicit disconnect identically: drop USB state, keep battery/DIN alive. */
-  USBD_MIDI_NotifyLinkDown();
-  USBD_HID_NotifyLinkDown();
-  setIsSuspended(0);
+  /* The core deinitializes the MIDI class and clears its queue here. */
   USBD_LL_DevDisconnected((USBD_HandleTypeDef*)hpcd->pData);
 }
 
@@ -645,18 +626,11 @@ static void PCDEx_SetConnectionState(PCD_HandleTypeDef *hpcd, uint8_t state)
 void HAL_PCDEx_SetConnectionState(PCD_HandleTypeDef *hpcd, uint8_t state)
 #endif /* USE_HAL_PCD_REGISTER_CALLBACKS */
 {
-  /* USER CODE BEGIN 6 */
-  if (state == 1)
-  {
-    /* Configure Low connection state. */
-
-  }
-  else
-  {
-    /* Configure High connection state. */
-
-  }
-  /* USER CODE END 6 */
+  (void)hpcd;
+  /* STM32F103 USB_DevConnect/Disconnect are no-ops; PC12 controls the
+   * board's external pull-up. The HAL calls this after enabling the PCD. */
+  HAL_GPIO_WritePin(USB_ID_GPIO_Port, USB_ID_Pin,
+                    state ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
 /**

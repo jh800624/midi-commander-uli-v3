@@ -225,8 +225,11 @@ void display_init(void)
     next_display_tick = 0U;
 
     ssd1306_Fill(Black);
-    ssd1306_SetCursor(11, 27);
-    ssd1306_WriteString(FIRMWARE_VERSION, Font_7x10, White);
+    const uint16_t version_width = (sizeof(FIRMWARE_VERSION) - 1U) * Font_6x8.FontWidth;
+    const uint8_t version_x = version_width < SSD1306_WIDTH ?
+        (SSD1306_WIDTH - version_width) / 2U : 0U;
+    ssd1306_SetCursor(version_x, (SSD1306_HEIGHT - Font_6x8.FontHeight) / 2U);
+    ssd1306_WriteString(FIRMWARE_VERSION, Font_6x8, White);
     ssd1306_UpdateScreen();
 }
 

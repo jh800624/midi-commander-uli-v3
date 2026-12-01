@@ -36,6 +36,7 @@ uint8_t USBD_MIDI_SendPacket(uint8_t *buffer, uint8_t len);
 
 uint16_t MIDI_DataRx(uint8_t *msg, uint16_t length);
 uint16_t MIDI_DataTx(uint8_t *msg, uint16_t length);
+void abort_sysex_message(void);
 
 #ifdef __cplusplus
 }
