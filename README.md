@@ -2,17 +2,20 @@
 
 > MeloAudio MIDI Commander 自訂韌體與 macOS 設定編輯器。支援 USB／DIN MIDI、兩組 CUS 設定檔及兩支 Expression 踏板。
 
-V3 以上游 custom firmware commit `c03e265` 為基準。要用 Mac Editor 或短踩／長按功能，請選 `v3.1.0` 測試候選版；目前的穩定版仍是 `v3.0.1-stable`。
+V3 以上游 custom firmware commit `c03e265` 為基準。最新測試候選版是 `v3.2.4`，可沿用既有 Mac Editor；目前的穩定版仍是 `v3.0.1-stable`。
 
 ## 下載
 
 | 版本 | 韌體 | Mac Editor |
 | --- | --- | --- |
-| `v3.1.0` 測試候選版 | [下載 DFU](artifacts/candidates/v3.1.0/uli-midi-mod-v3.1.0-test.dfu?raw=true) | [下載 ZIP（Apple Silicon，macOS 13+）](artifacts/candidates/v3.1.0/MIDICommanderULIEditor-v3.1.0-macos-arm64.zip?raw=true) |
+| `v3.2.4` 最新測試候選版 | [下載 DFU](artifacts/candidates/v3.2.4/uli-midi-mod-v3.2.4-oled-test.dfu?raw=true) | [下載 ZIP（Apple Silicon，macOS 13+）](artifacts/candidates/v3.1.0/MIDICommanderULIEditor-v3.1.0-macos-arm64.zip?raw=true) |
+| `v3.1.0` 測試候選版 | [下載 DFU](artifacts/candidates/v3.1.0/uli-midi-mod-v3.1.0-test.dfu?raw=true) | 同上 |
 | `v3.0.2` 修正候選版 | [下載 DFU](artifacts/candidates/v3.0.2/uli-midi-mod-v3.0.2-test.dfu?raw=true) | 不支援 |
 | `v3.0.1-stable` | [下載 DFU](artifacts/releases/uli-midi-mod-v3.0.1-stable.dfu?raw=true) | 不支援 |
 
 `v3.1.0` 加入 Mac Editor、每鍵 MIDI 通道與短踩／長按。`v3.0.2` 包含 USB 啟動、誤入充電模式和踏鍵 LED 的修正；這些修正也包含在 `v3.1.0`。
+
+`v3.2.4` 加入 OLED 上下兩排 12 × 12 像素的踏鍵狀態格與 Clock BPM 顯示，移除中央大框。格距為 3 像素，兩側資訊欄保留。見[驗證紀錄](docs/oled-v3.2.4-validation.md)。
 
 <p align="center">
   <img src="docs/images/meloaudio-midi-commander.jpg" alt="MeloAudio MIDI Commander MIDI 腳踏控制器" width="640">
@@ -39,7 +42,7 @@ MeloAudio MIDI Commander 是一台可用腳操作的 MIDI 控制器：十顆腳�
 
 ## 用 Mac Editor 設定踏板
 
-1. 先[刷入 `v3.1.0`](#安全燒錄與救援)，再正常重開機。開機畫面應顯示 `uLi MIDI Mod v3.1.0`。
+1. 先[刷入候選 DFU](#安全燒錄與救援)，再正常重開機。使用 `v3.2.4` 時，開機畫面應顯示 `uLi MIDI Mod v3.2.4`。
 2. 解壓縮 Editor ZIP，打開 `MIDICommanderULIEditor.app`。讓踏板以 USB 連到 Mac，在 Editor 選「重新掃描」→ 選擇踏板 →「連線並讀取」。不要在 DFU 模式連 Editor。
 3. 選 CUS1 或 CUS2，再選踏鍵或 Expression。踏鍵可設 PC、CC、MIDI 通道與 CC Toggle，主要動作也可選 MIDI Clock。改完按「保存至裝置」，等畫面顯示「已保存」再拔線。
 
@@ -48,7 +51,7 @@ MeloAudio MIDI Commander 是一台可用腳操作的 MIDI 控制器：十顆腳�
 | 長按關閉（Press） | 踩下即送 A，放開不送。適合 Looper 或 Tap Tempo。 |
 | 短踩／長按（Tap / Hold） | 門檻前放開只送 A；按到門檻只送 B 一次，放開不再送 A。門檻可設 500 ms、1 秒、2 秒。 |
 
-長短按由踏板判斷。保存後不用開著 Editor，可用 DIN MIDI 演奏，或把 USB 接到其他 MIDI Host。`v3.1.0` 已刷入實機並讀回比對通過；實機 Editor 連線、保存及長短按訊號仍待驗證。見 [Editor 說明](editor/README.md) 與[韌體驗證紀錄](docs/editor-v3.1.0-firmware-validation.md)。
+長短按由踏板判斷。保存後不用開著 Editor，可用 DIN MIDI 演奏，或把 USB 接到其他 MIDI Host。`v3.2.4` 已刷入並逐位元組讀回一致；現有 Editor 的連線程式已通過實機握手和設定讀取。實機儲存、重開保留與拔插 USB 後重連未測。見 [Editor 說明](editor/README.md)。
 
 ## 版號規則
 
@@ -105,7 +108,7 @@ V3 不把設定寫進 MCU 程式 Flash，也不使用舊版 CSV／GUI raw Flash 
 
 ## 安全燒錄與救援
 
-日常使用建議選穩定版；要試用 Mac Editor，請選上方 `v3.1.0` 候選 DFU。兩者開機畫面不同，可用來辨識刷入的版本。
+日常使用建議選穩定版；要試用 Mac Editor 或新的 OLED 顯示，請選上方 `v3.2.4` 候選 DFU。可從開機畫面辨識刷入的版本。
 
 **進入 DFU：**踏板關機、USB 接上電腦，同時按住右下角兩鍵 `9` 和 `0` 再開機。螢幕全黑、3 號 LED 亮起時可放開。用 DFU 工具選 `Internal Flash`（alt 0）寫入下載好的 `.dfu`。寫完再不按鍵重開機；之後用 Editor 改設定不需要再進 DFU。
 

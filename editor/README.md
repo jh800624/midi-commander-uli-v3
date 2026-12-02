@@ -1,11 +1,11 @@
 # MIDI Commander ULI Editor
 
-macOS 13+ SwiftUI/CoreMIDI 編輯器，僅處理 v3.1 SysEx 設定協議；不包含韌體、燒錄或安裝流程。目前提供 Apple Silicon 測試版，已在本機啟動；尚未驗證實體踏板連線。
+macOS 13+ SwiftUI/CoreMIDI 編輯器，使用 v3.1 SysEx 設定協議；不包含韌體、燒錄或安裝流程。Apple Silicon 測試版可沿用在 `v3.2.4`。已用 Editor 的連線程式實測握手與讀取；未寫入實機設定。
 
 ## 使用測試版
 
 1. 從 [候選檔](../artifacts/candidates/v3.1.0/MIDICommanderULIEditor-v3.1.0-macos-arm64.zip) 解壓縮，開啟 `MIDICommanderULIEditor.app`。這是本機簽署的測試版，未做 Apple 公證。
-2. 踏板需要先刷入 `v3.1.0`，再正常開機進 CUS1 或 CUS2。用 USB 接 Mac，在 Editor 點「重新掃描」，選擇裝置並點「連線並讀取」。不要在 DFU 模式使用 Editor。
+2. 踏板需先刷入支援 Editor 的 `v3.2.4` 或 `v3.1.0`，再正常開機進 CUS1 或 CUS2。用 USB 接 Mac，在 Editor 點「重新掃描」，選擇裝置並點「連線並讀取」。不要在 DFU 模式使用 Editor。
 3. 選 CUS1／CUS2 和踏鍵，修改 A/B，再按「保存至裝置」。B 關閉時踩下即送 A；B 開啟時，未達門檻放開送 A、按到門檻只送 B。
 
 ## 本機建置、測試與封裝

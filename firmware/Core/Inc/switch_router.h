@@ -32,6 +32,7 @@ void switch_router_sync_inputs(void);
 void switch_router_set_settings_mode(uint8_t enabled);
 uint8_t switch_router_is_settings_mode(void);
 uint8_t switch_router_is_suspended(void);
+uint16_t switch_router_active_toggle_mask(uint8_t profile);
 void sw_led_init(void);
 void update_leds_on_bank_change(void);
 void set_all_leds(uint8_t state);

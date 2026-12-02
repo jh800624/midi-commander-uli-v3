@@ -178,27 +178,19 @@ class FirmwareSafetyTests(unittest.TestCase):
         self.assertNotIn("performance_battery_centivolts", performance)
         self.assertNotIn('"BAT %', performance)
 
-    def test_each_press_flashes_a_maximum_central_display_frame(self):
+    def test_performance_has_no_central_frame_and_keeps_status_columns(self):
         display = (PROJECT / "firmware" / "Core" / "Src" / "display.c").read_text()
         router = (PROJECT / "firmware" / "Core" / "Src" /
                   "switch_router.c").read_text()
         performance = display.split("static void draw_performance(void)", 1)[1]
         performance = performance.split("void display_init", 1)[0]
-        self.assertIn("#define PERFORMANCE_BOX_X           (32U)", display)
-        self.assertIn("#define PERFORMANCE_BOX_WIDTH       (64U)", display)
-        self.assertIn("#define PERFORMANCE_BOX_Y           (2U)", display)
-        self.assertIn("#define PERFORMANCE_BOX_HEIGHT      (60U)", display)
+        self.assertNotIn("draw_display_frame", display)
+        self.assertNotIn("performance_flash_active", display)
+        self.assertNotIn("performance_tag_active", display)
         self.assertIn("#define PERFORMANCE_KEY_Y           (23U)", display)
-        self.assertIn("#define PERFORMANCE_FLASH_MS        (250U)", display)
-        self.assertIn("draw_display_frame();", performance)
-        self.assertIn("if (performance_flash_active || performance_tag_active)",
-                      performance)
         self.assertIn('ssd1306_WriteString("BPM", Font_6x8, White)', performance)
         self.assertIn("if (performance_mode == V3_KEY_MIDI_CLOCK)", performance)
-        self.assertIn("Tempo is the active central value", performance)
-        self.assertIn("performance_flash_until = HAL_GetTick() + PERFORMANCE_FLASH_MS", display)
-        self.assertIn("performance_flash_active = 0U", display)
-        self.assertIn("switch_current_page);", router)
+
         self.assertIn('ssd1306_WriteString("CC", Font_6x8, White)', display)
         self.assertIn("for (uint8_t percent = 20U; percent < 100U; percent += 20U)",
                       display)
@@ -209,12 +201,8 @@ class FirmwareSafetyTests(unittest.TestCase):
         self.assertIn("#define EXP_FILL_TOP                 (6U)", display)
         self.assertIn("#define EXP_FILL_BOTTOM              (60U)", display)
         self.assertIn("#define EXP_FILL_HEIGHT              (55U)", display)
-        self.assertIn("2px outer contour and 1px inner contour", display)
-        self.assertIn("performance_flash_active || performance_tag_active", display)
-        self.assertIn("performance_tag_active = tag_on ? 1U : 0U", display)
-        self.assertIn("performance_flash_active = (is_tag && !tag_on) ? 0U : 1U", display)
         self.assertIn("key->toggle : key->hold_toggle", router)
-        self.assertIn("toggle && *toggle_state", router)
+        self.assertIn("if (status != ERROR_BUFFERS_FULL && toggle) *toggle_state ^= 1U;", router)
         self.assertIn("ssd1306_Line(0, 20, 127, 20, White)", display)
         self.assertIn("uint8_t y = 22U + line * 8U", display)
         self.assertNotIn('"%u.%02uV"', display)
@@ -245,7 +233,7 @@ class FirmwareSafetyTests(unittest.TestCase):
         display = (PROJECT / "firmware" / "Core" / "Src" / "display.c").read_text()
         splash = display.split("void display_init", 1)[1]
         splash = splash.split("void display_setProfileName", 1)[0]
-        version = "uLi MIDI Mod v3.1.0"
+        version = "uLi MIDI Mod v3.2.4"
         self.assertIn(f'FIRMWARE_VERSION\t"{version}"', header)
         self.assertIn("Font_6x8.FontWidth", splash)
         self.assertIn("(SSD1306_WIDTH - version_width) / 2U", splash)

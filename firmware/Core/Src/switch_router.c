@@ -412,12 +412,26 @@ static void v31_cancel_gestures(uint8_t suppress_held)
 	}
 }
 
+uint16_t switch_router_active_toggle_mask(uint8_t profile)
+{
+	if (profile >= V3_PROFILE_COUNT) return 0U;
+	const v3_profile_settings_t *settings = v3_settings_profile(profile);
+	uint16_t mask = 0U;
+	for (uint8_t i = 0U; i < V3_SWITCHES_PER_PROFILE; ++i) {
+		const v3_key_setting_t *key = &settings->key[i];
+		if ((key->mode == V3_KEY_CC && key->toggle && v31_midi_toggle[profile][i][0]) ||
+		    (key->hold_mode == V31_HOLD_CC && key->hold_toggle && v31_midi_toggle[profile][i][1]))
+			mask |= (uint16_t)(1U << i);
+	}
+	return mask;
+}
+
 static void handle_v31_action(uint8_t sw, uint8_t action)
 {
 	const v3_key_setting_t *key = &v3_settings_profile(switch_current_page)->key[sw];
 	uint8_t mode = action == 0U ? key->mode :
 		(key->hold_mode == V31_HOLD_CC ? V3_KEY_CC : V3_KEY_PC);
-	uint8_t number = action == 0U ? key->number : key->hold_number;
+	uint16_t number = action == 0U ? key->number : key->hold_number;
 	uint8_t toggle = action == 0U ? key->toggle : key->hold_toggle;
 	uint8_t channel = action == 0U ? key->channel : key->hold_channel;
 	uint8_t *toggle_state = &v31_midi_toggle[switch_current_page][sw][action];
@@ -432,13 +446,12 @@ static void handle_v31_action(uint8_t sw, uint8_t action)
 		status = midiCmd_send_pc(channel, number);
 	} else if (action == 0U && mode == V3_KEY_MIDI_CLOCK) {
 		tempoClock_tap();
-		number = (uint8_t)tempoClock_bpm();
+		number = tempoClock_bpm();
 		display_value = tempoClock_is_running();
 	}
 
 	display_performance_key(sw == V3_SW_0 ? 0U : sw + 1U, mode, number,
-			display_value, switch_current_page, toggle,
-			toggle && *toggle_state);
+			display_value);
 	/* A full queue drops this event and deliberately leaves its CC toggle state
 	 * unchanged, so the next successful message is not inverted. */
 }
